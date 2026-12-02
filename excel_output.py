@@ -21,6 +21,15 @@ from data_utils import normalize_metadata, preserve_inputs, save_table
 
 
 PILLAR_RANK_HISTORY_COLUMN = 77  # BY, deux colonnes libres après la grille principale.
+PILLAR_RANK_HEADERS = {
+    "Leverage": "Low leverage rank",
+    "Margin": "Margin rank",
+    "Value": "Valuation rank",
+    "Momentum": "Momentum rank",
+    "Growth": "Growth rank",
+    "Volatility": "Low volatility rank",
+}
+MACRO_REGIME_LABELS = {"C": "Contraction", "R": "Recovery", "E": "Expansion", "SD": "Slowdown"}
 
 # Colonnes de la feuille Output.
 PILLAR_COLUMNS = {
@@ -363,9 +372,7 @@ def build_output(results, config):
     pillar_date = max(df.index.max() for df in results["pillars"].values())
     cycle = current["cycle"].iloc[0]
     rate_signal = current["signal_taux"].iloc[0]
-    regime = {"C": "Contraction", "R": "Recovery", "E": "Expansion", "SD": "Slowdown"}[
-        cycle
-    ]
+    regime = MACRO_REGIME_LABELS[cycle]
     next_month = date + pd.offsets.MonthBegin(1)
     _write_output_block(grid,
         1,
@@ -456,22 +463,28 @@ def build_output(results, config):
 
 
 def build_pillar_rank_history(results, config):
-    """Place les rangs mensuels de chaque secteur dans l'ordre du Dashboard."""
+    """Exporte les rangs des piliers et du tilt macro pour chaque mois et secteur."""
     sectors = config["sectors"]
     ranks = {
-        pillar: results["ranks"][pillar][sectors]
-        for pillar in PILLAR_COLUMNS[config["name"]]
+        header: results["ranks"][pillar][sectors]
+        for pillar, header in PILLAR_RANK_HEADERS.items()
     }
     dates = pd.concat(ranks, axis=1).dropna(how="all").index.sort_values()
-    index = pd.MultiIndex.from_product([dates.date, sectors], names=["Date", "Secteur"])
-    return pd.DataFrame(
+    index = pd.MultiIndex.from_product([dates, sectors], names=["Date", "Secteur"])
+    rank_history = pd.DataFrame(
         {
             # Même convention que le scorecard : les rangs faibles sont meilleurs.
-            pillar: len(sectors) + 1 - frame.loc[dates].to_numpy().ravel()
-            for pillar, frame in ranks.items()
+            header: len(sectors) + 1 - frame.loc[dates].to_numpy().ravel()
+            for header, frame in ranks.items()
         },
         index=index,
-    ).reset_index()
+    )
+    macro = results["history"].set_index(["date", "secteur"]).reindex(index)
+    rank_history["Macro rank"] = len(sectors) + 1 - macro["rang_tilt_macro"]
+    rank_history["Macro regime"] = macro["cycle"].map(MACRO_REGIME_LABELS)
+    rank_history = rank_history.reset_index()
+    rank_history["Date"] = rank_history["Date"].dt.date
+    return rank_history
 
 
 def save_excel(results, output_dir, config):
@@ -488,7 +501,8 @@ def save_excel(results, output_dir, config):
         )
         sheet = writer.sheets["Output"]
         for column, header in enumerate(rank_history.columns, start=PILLAR_RANK_HISTORY_COLUMN):
-            sheet.column_dimensions[get_column_letter(column)].width = 20 if header == "Secteur" else 13
+            width = 20 if header == "Secteur" else max(13, len(header) + 3)
+            sheet.column_dimensions[get_column_letter(column)].width = width
     normalize_metadata(file_path)
     save_table(monthly.reset_index(), directory / f"{config['output_prefix']}_performance_portefeuille.xlsx")
     return file_path
