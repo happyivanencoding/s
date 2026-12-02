@@ -1,7 +1,7 @@
 """Tableaux et présentation des classeurs sectoriels.
 
 1. Valeurs : portefeuille, grille Output, détails et historiques.
-2. Présentation : formats, liens et placement du Dashboard.
+2. Présentation : formats et actualisation du Dashboard.
 3. Écriture : remplir les classeurs avec Excel pour Windows.
 
 Les scores sont déjà calculés par model_secto. Ce fichier les présente.
@@ -20,60 +20,65 @@ from model_secto import compute_deviation_from_mean
 from data_utils import normalize_metadata, preserve_inputs, save_table
 
 
+# Colonnes de la feuille Output.
 PILLAR_COLUMNS = {
-    "EU": dict(
-        zip(
-            ["Leverage", "Margin", "Value", "Momentum", "Growth", "Volatility"],
-            ["I", "S", "AC", "AM", "AU", "BE"],
-        )
-    ),
-    "US": dict(
-        zip(
-            ["Leverage", "Margin", "Value", "Momentum", "Growth", "Volatility"],
-            ["I", "P", "Z", "AJ", "AR", "BE"],
-        )
-    ),
-}
-
-# Score, mesure brute, historique.
-DETAIL_COLUMNS = {
     "EU": {
-        "net_debt_ebitda": ("J", "L", "K"),
-        "fcf_total_debt": ("M", "O", "N"),
-        "debt_equity": ("P", "R", "Q"),
-        "operating_margin": ("T", "V", "U"),
-        "net_margin": ("W", "Y", "X"),
-        "ebitda_margin": ("Z", "AB", "AA"),
-        "price_fcf": ("AD", "AF", "AE"),
-        "ev_ebitda": ("AG", "AI", "AH"),
-        "price_sales": ("AJ", "AL", "AK"),
-        "momentum_6m_1m": ("AN", "AO", None),
-        "momentum_12m_1m": ("AP", "AQ", None),
-        "earnings_revision_ratio": ("AR", "AT", "AS"),
-        "eps_growth": ("AV", "AX", "AW"),
-        "sales_growth": ("AY", "BA", "AZ"),
-        "ebitda_growth": ("BB", "BD", "BC"),
-        "volatility_6m": ("BF", "BG", None),
-        "downside_volatility_18m": ("BH", "BI", None),
+        "Leverage": "E",
+        "Margin": "O",
+        "Value": "Y",
+        "Momentum": "AI",
+        "Growth": "AQ",
+        "Volatility": "BA",
     },
     "US": {
-        "net_debt_ebitda": ("J", "L", "K"),
-        "fcf_total_debt": ("M", "O", "N"),
-        "operating_margin": ("Q", "S", "R"),
-        "net_margin": ("T", "V", "U"),
-        "ebitda_margin": ("W", "Y", "X"),
-        "price_fcf": ("AA", "AC", "AB"),
-        "ev_ebitda": ("AD", "AF", "AE"),
-        "price_sales": ("AG", "AI", "AH"),
-        "momentum_6m_1m": ("AK", "AL", None),
-        "momentum_12m_1m": ("AM", "AN", None),
-        "earnings_revision_ratio": ("AO", "AQ", "AP"),
-        "eps_growth": ("AS", "AU", "AT"),
-        "sales_growth": ("AV", "AX", "AW"),
-        "ebitda_growth": ("AY", "BA", "AZ"),
-        "cash_flow_growth": ("BB", "BD", "BC"),
-        "volatility_6m": ("BF", "BG", None),
-        "downside_volatility_18m": ("BH", "BI", None),
+        "Leverage": "E",
+        "Margin": "L",
+        "Value": "V",
+        "Momentum": "AF",
+        "Growth": "AN",
+        "Volatility": "BA",
+    },
+}
+
+# Colonnes du score et de la mesure brute dans Output, puis présence d'un mini-historique.
+DETAIL_COLUMNS = {
+    "EU": {
+        "net_debt_ebitda": ("F", "H", True),
+        "fcf_total_debt": ("I", "K", True),
+        "debt_equity": ("L", "N", True),
+        "operating_margin": ("P", "R", True),
+        "net_margin": ("S", "U", True),
+        "ebitda_margin": ("V", "X", True),
+        "price_fcf": ("Z", "AB", True),
+        "ev_ebitda": ("AC", "AE", True),
+        "price_sales": ("AF", "AH", True),
+        "momentum_6m_1m": ("AJ", "AK", False),
+        "momentum_12m_1m": ("AL", "AM", False),
+        "earnings_revision_ratio": ("AN", "AP", True),
+        "eps_growth": ("AR", "AT", True),
+        "sales_growth": ("AU", "AW", True),
+        "ebitda_growth": ("AX", "AZ", True),
+        "volatility_6m": ("BB", "BC", False),
+        "downside_volatility_18m": ("BD", "BE", False),
+    },
+    "US": {
+        "net_debt_ebitda": ("F", "H", True),
+        "fcf_total_debt": ("I", "K", True),
+        "operating_margin": ("M", "O", True),
+        "net_margin": ("P", "R", True),
+        "ebitda_margin": ("S", "U", True),
+        "price_fcf": ("W", "Y", True),
+        "ev_ebitda": ("Z", "AB", True),
+        "price_sales": ("AC", "AE", True),
+        "momentum_6m_1m": ("AG", "AH", False),
+        "momentum_12m_1m": ("AI", "AJ", False),
+        "earnings_revision_ratio": ("AK", "AM", True),
+        "eps_growth": ("AO", "AQ", True),
+        "sales_growth": ("AR", "AT", True),
+        "ebitda_growth": ("AU", "AW", True),
+        "cash_flow_growth": ("AX", "AZ", True),
+        "volatility_6m": ("BB", "BC", False),
+        "downside_volatility_18m": ("BD", "BE", False),
     },
 }
 
@@ -144,7 +149,7 @@ def output_layout(config):
     """Place les blocs avec deux lignes libres entre eux."""
     n = len(config["sectors"])
     sparkline_count = (
-        sum(spark is not None for _, _, spark in DETAIL_COLUMNS[config["name"]].values())
+        sum(with_history for _, _, with_history in DETAIL_COLUMNS[config["name"]].values())
         * n
     )
     measure_count = sum(len(v) for v in config["backtest_variables"].values()) * n
@@ -153,29 +158,6 @@ def output_layout(config):
     details = history + sparkline_count + 3
     curves = details + measure_count + 3
     return dict(recommendations=recommendations, history=history, details=details, curves=curves)
-
-
-def output_cell(address, market):
-    """Relie une cellule du scorecard à sa nouvelle position dans Output."""
-    headers = {
-        "BO4": "B2",
-        "BP4": "B9",
-        "BQ4": "B10",
-        "BP7": "B11",
-        "BV7": "B12",
-        "BP6": "B11",
-        "BV6": "B12",
-        "BJ8": "B13",
-        "BK10": "B6",
-    }
-    if address in headers:
-        return headers[address]
-    column = "".join(c for c in address if c.isalpha())
-    row_number = int("".join(c for c in address if c.isdigit()))
-    if column == "CD":
-        start = 9 if market == "EU" else 10
-        return f"B{15 + row_number - start}"
-    return f"{get_column_letter(column_index_from_string(column) - 4)}{row_number - 8}"
 
 
 def _set_output_value(grid, address, value):
@@ -209,71 +191,74 @@ def _write_scorecard(grid, results, config, date):
     current = history[history["date"].eq(date)].set_index("secteur")
     previous_data = history[history["date"].eq(previous)].set_index("secteur")
 
-    def scorecard(address, value):
-        _set_output_value(grid, output_cell(address, market), value)
-
     returns = results["returns"]
     bench = results["benchmark_returns"]["benchmark"]
     recommendation_codes = {"Negative": -1, "Neutral": 0, "Positive": 1}
+    pillar_columns = PILLAR_COLUMNS[market]
     details = DETAIL_COLUMNS[market]
-    scorecard("H9", "Secteur")
-    for pillar, column in PILLAR_COLUMNS[market].items():
-        scorecard(column + "9", pillar)
+    _set_output_value(grid, "D1", "Secteur")
+    for pillar, column in pillar_columns.items():
+        _set_output_value(grid, column + "1", pillar)
     for variable, (score, raw, _) in details.items():
-        scorecard(score + "9", "Score " + variable.replace("_", " "))
-        scorecard(raw + "9", variable.replace("_", " "))
+        _set_output_value(grid, score + "1", "Score " + variable.replace("_", " "))
+        _set_output_value(grid, raw + "1", variable.replace("_", " "))
     for col, title in {
-        "BJ": "Macro",
-        "BM": "Secteur",
-        "BN": "Votes Top",
-        "BO": "Votes Worst",
-        "BP": "Score global",
-        "BQ": "Reco",
-        "BR": "Variation reco",
-        "BU": "Votes Top précédents",
-        "BV": "Votes Worst précédents",
-        "BW": "Score précédent",
-        "BX": "Reco précédente",
-        "BY": _month_label(date) + " EQ Performance",
-        "BZ": _month_label(date)
+        "BF": "Macro",
+        "BI": "Secteur",
+        "BJ": "Votes Top",
+        "BK": "Votes Worst",
+        "BL": "Score global",
+        "BM": "Reco",
+        "BN": "Variation reco",
+        "BQ": "Votes Top précédents",
+        "BR": "Votes Worst précédents",
+        "BS": "Score précédent",
+        "BT": "Reco précédente",
+        "BU": _month_label(date) + " EQ Performance",
+        "BV": _month_label(date)
         + (
             " XSRet vs FTSE World Europe"
             if market == "EU"
             else " XSRet vs " + config["volatility"]["benchmark_name"]
         ),
     }.items():
-        scorecard(col + "9", title)
-    for i, sector in enumerate(sectors):
-        row_number = i + 10
-        scorecard(f"H{row_number}", sector)
-        scorecard(f"BM{row_number}", sector)
-        for pillar, column in PILLAR_COLUMNS[market].items():
+        _set_output_value(grid, col + "1", title)
+    for row_number, sector in enumerate(sectors, start=2):
+        _set_output_value(grid, f"D{row_number}", sector)
+        _set_output_value(grid, f"BI{row_number}", sector)
+        for pillar, column in pillar_columns.items():
             rank = results["ranks"][pillar].at[date, sector]
-            scorecard(f"{column}{row_number}", len(sectors) + 1 - rank)
+            _set_output_value(grid, f"{column}{row_number}", len(sectors) + 1 - rank)
         for variable, (score_col, raw_column, _) in details.items():
             score = results["variable_scores"].get(variable)
             raw = results["variable_raw"].get(variable)
-            scorecard(
+            _set_output_value(
+                grid,
                 f"{score_col}{row_number}",
                 score.at[date, sector] if score is not None else np.nan,
             )
-            scorecard(f"{raw_column}{row_number}", raw.at[date, sector] if raw is not None else np.nan)
+            _set_output_value(
+                grid,
+                f"{raw_column}{row_number}",
+                raw.at[date, sector] if raw is not None else np.nan,
+            )
         row = current.loc[sector]
-        scorecard(f"BJ{row_number}", len(sectors) + 1 - row["rang_tilt_macro"])
+        _set_output_value(grid, f"BF{row_number}", len(sectors) + 1 - row["rang_tilt_macro"])
         for column, field in [
-            ("BN", "top_count"),
-            ("BO", "bottom_count"),
-            ("BP", "score_global_macro"),
-            ("BQ", "recommendation"),
+            ("BJ", "top_count"),
+            ("BK", "bottom_count"),
+            ("BL", "score_global_macro"),
+            ("BM", "recommendation"),
         ]:
-            scorecard(f"{column}{row_number}", row[field])
+            _set_output_value(grid, f"{column}{row_number}", row[field])
         for column, field in [
-            ("BU", "top_count"),
-            ("BV", "bottom_count"),
-            ("BW", "score_global_macro"),
-            ("BX", "recommendation"),
+            ("BQ", "top_count"),
+            ("BR", "bottom_count"),
+            ("BS", "score_global_macro"),
+            ("BT", "recommendation"),
         ]:
-            scorecard(
+            _set_output_value(
+                grid,
                 f"{column}{row_number}",
                 (
                     previous_data.at[sector, field]
@@ -286,8 +271,9 @@ def _write_scorecard(grid, results, config, date):
             if sector in previous_data.index
             else None
         )
-        scorecard(
-            f"BR{row_number}",
+        _set_output_value(
+            grid,
+            f"BN{row_number}",
             (
                 recommendation_codes[row["recommendation"]]
                 - recommendation_codes[previous_recommendation]
@@ -296,8 +282,8 @@ def _write_scorecard(grid, results, config, date):
             ),
         )
         ret = returns.at[date, sector]
-        scorecard(f"BY{row_number}", ret)
-        scorecard(f"BZ{row_number}", ret - bench.at[date])
+        _set_output_value(grid, f"BU{row_number}", ret)
+        _set_output_value(grid, f"BV{row_number}", ret - bench.at[date])
 
 
 
@@ -309,8 +295,8 @@ def _write_indicator_history(grid, results, config, date, layout):
     history_dates = pd.date_range(end=date, periods=60, freq="ME")[::-1]
     _write_output_block(grid, layout["history"], 4, [["Variable", "Secteur"] + history_dates.tolist()])
     history_row = layout["history"] + 1
-    for variable, (_, _, spark_col) in details.items():
-        if spark_col is None:
+    for variable, (_, _, with_history) in details.items():
+        if not with_history:
             continue
         raw = results["variable_raw"].get(variable)
         if raw is None:
