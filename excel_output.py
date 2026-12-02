@@ -8,7 +8,7 @@ Les scores sont déjà calculés par model_secto. Ce fichier les présente.
 """
 
 from pathlib import Path
-from datetime import datetime
+from datetime import date
 from tempfile import TemporaryDirectory
 import shutil
 
@@ -19,6 +19,8 @@ from local_config import PORTFOLIO_DELTA, PORTFOLIO_TILT
 from model_secto import compute_deviation_from_mean
 from data_utils import normalize_metadata, preserve_inputs, save_table
 
+
+PILLAR_RANK_HISTORY_COLUMN = 77  # BY, deux colonnes libres après la grille principale.
 
 # Colonnes de la feuille Output.
 PILLAR_COLUMNS = {
@@ -453,13 +455,40 @@ def build_output(results, config):
     return grid, monthly, cumulative
 
 
+def build_pillar_rank_history(results, config):
+    """Place les rangs mensuels de chaque secteur dans l'ordre du Dashboard."""
+    sectors = config["sectors"]
+    ranks = {
+        pillar: results["ranks"][pillar][sectors]
+        for pillar in PILLAR_COLUMNS[config["name"]]
+    }
+    dates = pd.concat(ranks, axis=1).dropna(how="all").index.sort_values()
+    index = pd.MultiIndex.from_product([dates.date, sectors], names=["Date", "Secteur"])
+    return pd.DataFrame(
+        {
+            # Même convention que le scorecard : les rangs faibles sont meilleurs.
+            pillar: len(sectors) + 1 - frame.loc[dates].to_numpy().ravel()
+            for pillar, frame in ranks.items()
+        },
+        index=index,
+    ).reset_index()
+
+
 def save_excel(results, output_dir, config):
     """Exporte la feuille de valeurs et les rendements mensuels."""
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     grid, monthly, _ = build_output(results, config)
+    rank_history = build_pillar_rank_history(results, config)
     file_path = directory / f"{config['output_prefix']}_output.xlsx"
-    grid.to_excel(file_path, sheet_name="Output", index=False, header=False)
+    with pd.ExcelWriter(file_path, engine="openpyxl") as writer:
+        grid.to_excel(writer, sheet_name="Output", index=False, header=False)
+        rank_history.to_excel(
+            writer, sheet_name="Output", index=False, startcol=PILLAR_RANK_HISTORY_COLUMN - 1
+        )
+        sheet = writer.sheets["Output"]
+        for column, header in enumerate(rank_history.columns, start=PILLAR_RANK_HISTORY_COLUMN):
+            sheet.column_dimensions[get_column_letter(column)].width = 20 if header == "Secteur" else 13
     normalize_metadata(file_path)
     save_table(monthly.reset_index(), directory / f"{config['output_prefix']}_performance_portefeuille.xlsx")
     return file_path
@@ -471,9 +500,27 @@ def save_excel(results, output_dir, config):
 def excel_value(value):
     if pd.isna(value):
         return None
-    if isinstance(value, (pd.Timestamp, datetime)):
+    if isinstance(value, date):
         return (pd.Timestamp(value) - pd.Timestamp("1899-12-30")).total_seconds() / 86400
     return value
+
+
+def _write_excel_pillar_rank_history(sheet, rank_history):
+    first_column = PILLAR_RANK_HISTORY_COLUMN
+    last_column = first_column + len(rank_history.columns) - 1
+    last_row = len(rank_history) + 1
+    destination = sheet.Range(sheet.Cells(1, first_column), sheet.Cells(last_row, last_column))
+    values = tuple(
+        tuple(excel_value(value) for value in row)
+        for row in rank_history.itertuples(index=False, name=None)
+    )
+    destination.Value2 = (tuple(rank_history.columns), *values)
+    destination.Rows(1).Font.Bold = True
+    if last_row > 1:
+        sheet.Range(
+            sheet.Cells(2, first_column), sheet.Cells(last_row, first_column)
+        ).NumberFormat = "yyyy-mm-dd"
+    destination.Columns.AutoFit()
 
 
 def append_recommendations(sheet, history, sectors):
@@ -509,7 +556,8 @@ def fill_workbook(workbook, results, config):
     grid, _, _ = build_output(results, config)
     sheet = workbook.Worksheets("Output")
 
-    last_row = sheet.UsedRange.Rows.Count
+    # La colonne D se termine avec les courbes, indépendamment de l'historique des rangs.
+    last_row = sheet.Cells(sheet.Rows.Count, 4).End(-4162).Row
     last_column = get_column_letter(grid.shape[1])
 
     # Effacer les anciennes valeurs sans supprimer les formats.
@@ -529,6 +577,7 @@ def fill_workbook(workbook, results, config):
         for row in grid.to_numpy()
     )
     sheet.Range(f"A1:{last_column}{len(grid)}").Value2 = values
+    _write_excel_pillar_rank_history(sheet, build_pillar_rank_history(results, config))
 
     if (
         sheet.Range("B2").Value2 != excel_value(results["history"]["date"].max())
