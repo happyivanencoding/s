@@ -463,13 +463,13 @@ def build_output(results, config):
 
 
 def build_pillar_rank_history(results, config):
-    """Exporte les rangs des piliers et du tilt macro pour chaque mois et secteur."""
+    """Exporte les rangs par secteur, du mois le plus récent au plus ancien."""
     sectors = config["sectors"]
     ranks = {
         header: results["ranks"][pillar][sectors]
         for pillar, header in PILLAR_RANK_HEADERS.items()
     }
-    dates = pd.concat(ranks, axis=1).dropna(how="all").index.sort_values()
+    dates = pd.concat(ranks, axis=1).dropna(how="all").index.sort_values(ascending=False)
     index = pd.MultiIndex.from_product([dates, sectors], names=["Date", "Secteur"])
     rank_history = pd.DataFrame(
         {
